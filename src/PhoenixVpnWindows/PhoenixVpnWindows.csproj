@@ -6,8 +6,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
-    <AssemblyName>PhoenixVpnWindows</AssemblyName>
+    <AssemblyName>PGuard</AssemblyName>
     <RootNamespace>PhoenixVpnWindows</RootNamespace>
+    <ApplicationIcon>pguard.ico</ApplicationIcon>
     <Version>1.0.0</Version>
     <!-- Single-file Windows exe -->
     <PublishSingleFile>true</PublishSingleFile>
@@ -20,6 +21,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PhoenixVpnWindows.Core\PhoenixVpnWindows.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- App icon (PGuard shield). Embedded as the exe icon via
+         ApplicationIcon; also a Resource so MainWindow can show it. -->
+    <Resource Include="pguard.ico" />
   </ItemGroup>
 
   <ItemGroup>
