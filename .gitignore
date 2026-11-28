@@ -1,0 +1,14 @@
+# .NET
+bin/
+obj/
+publish/
+*.user
+*.suo
+.vs/
+
+# Native DLLs (built/downloaded in CI, not committed)
+src/PhoenixVpnWindows/Native/
+
+# OS
+.DS_Store
+Thumbs.db
