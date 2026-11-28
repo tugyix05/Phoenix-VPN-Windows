@@ -27,8 +27,8 @@
          tunnel.dll is built from wireguard-windows embeddable-dll-service;
          wireguard.dll (WireGuardNT) is downloaded from download.wireguard.com.
          Both are copied to the publish output by the CI build. -->
-    <None Include="Native\tunnel.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('Native\tunnel.dll')" />
-    <None Include="Native\wireguard.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('Native\wireguard.dll')" />
+    <None Include="Native\tunnel.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('Native\tunnel.dll')" />
+    <None Include="Native\wireguard.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('Native\wireguard.dll')" />
   </ItemGroup>
 
 </Project>
