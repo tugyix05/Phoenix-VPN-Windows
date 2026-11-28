@@ -25,6 +25,7 @@ jobs:
           cd wg-win\embeddable-dll-service
           cmd /c build.bat
           if (-not (Test-Path amd64\tunnel.dll)) { throw "tunnel.dll not built" }
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\src\PhoenixVpnWindows\Native" | Out-Null
           Copy-Item amd64\tunnel.dll $env:GITHUB_WORKSPACE\src\PhoenixVpnWindows\Native\tunnel.dll -Force
           Get-Item amd64\tunnel.dll | Select-Object Length
 
