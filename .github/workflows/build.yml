@@ -11,20 +11,38 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "8.0.x"
+
+      # Cache the WireGuard build deps (go, llvm-mingw, imagemagick, make,
+      # wireguard-tools) so a transient upstream 502 (run 6, run 12) can't
+      # fail the build. build.bat skips re-downloading when .deps\prepared
+      # exists, so restoring the cached .deps is enough. Key includes the
+      # pinned wireguard-windows version so a pin bump invalidates it.
+      - name: Cache WireGuard build deps
+        uses: actions/cache@v4
+        with:
+          path: wg-deps-cache
+          key: wg-win-deps-v1.1.1-${{ runner.os }}
 
       # --- Native WireGuard DLLs (official wireguard-windows embeddable service) ---
       - name: Build tunnel.dll (amd64)
         shell: pwsh
         run: |
-          git clone --depth 1 https://github.com/WireGuard/wireguard-windows.git wg-win
+          git clone --depth 1 --branch v1.1.1 https://github.com/WireGuard/wireguard-windows.git wg-win
+          if (Test-Path wg-deps-cache) {
+            New-Item -ItemType Directory -Force -Path wg-win\.deps | Out-Null
+            Copy-Item wg-deps-cache\* wg-win\.deps\ -Recurse -Force
+          }
           cd wg-win\embeddable-dll-service
           cmd /c build.bat
           if (-not (Test-Path amd64\tunnel.dll)) { throw "tunnel.dll not built" }
+          # Save .deps back to the cache dir so the next run reuses it.
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\wg-deps-cache" | Out-Null
+          Copy-Item "$env:GITHUB_WORKSPACE\wg-win\.deps\*" "$env:GITHUB_WORKSPACE\wg-deps-cache\" -Recurse -Force
           New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\src\PhoenixVpnWindows\Native" | Out-Null
           Copy-Item amd64\tunnel.dll $env:GITHUB_WORKSPACE\src\PhoenixVpnWindows\Native\tunnel.dll -Force
           Get-Item amd64\tunnel.dll | Select-Object Length
@@ -76,7 +94,10 @@ jobs:
           choco install innosetup -y --no-progress
           $ver = "1.0.0-dev"
           if ("${{ github.ref_type }}" -eq "tag") { $ver = "${{ github.ref_name }}".TrimStart('v') }
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" installer/setup.iss
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "ISCC not found after choco install: $iscc" }
+          & $iscc "/DAppVersion=$ver" installer/setup.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
           Get-ChildItem installer/Output
 
       - name: Upload installer artifact (for VT scan before release)
