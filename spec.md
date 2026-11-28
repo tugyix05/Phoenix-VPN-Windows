@@ -1,4 +1,4 @@
-# Phoenix VPN for Windows — single-app spec (v1)
+# PGuard — single-app spec (v1)
 
 Prepared 2026-11-28 14:40+ Yangon, after the user's go-word.
 Status: SPEC ONLY — no code written, no build started. Build is for the main agent.
@@ -80,7 +80,7 @@ How one tap connects (same as Phoenix VPN v1.72+ parallel walk):
   (re-probe). No tabs, no settings maze.
 - Drop handling v1: tunnel down / no handshake → re-probe (max 3 rounds),
   then stop with "No endpoint connected". No auto-reconnect loop.
-- Name (working title): "Phoenix VPN for Windows". Final name is his call.
+- Name: "PGuard" (user's call, 2026-11-28).
 
 ## Open questions — ask BEFORE / at build start (do not guess)
 
