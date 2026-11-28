@@ -44,8 +44,8 @@ jobs:
       - name: Publish single-file exe
         shell: pwsh
         run: |
-          $ver = "${{ github.ref_name }}".TrimStart('v')
-          if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.0.0-dev" }
+          $ver = "1.0.0-dev"
+          if ("${{ github.ref_type }}" -eq "tag") { $ver = "${{ github.ref_name }}".TrimStart('v') }
           dotnet publish src/PhoenixVpnWindows/PhoenixVpnWindows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$ver -o publish
           Get-ChildItem publish | Select-Object Name, Length
 
@@ -53,8 +53,8 @@ jobs:
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
-          $ver = "${{ github.ref_name }}".TrimStart('v')
-          if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.0.0-dev" }
+          $ver = "1.0.0-dev"
+          if ("${{ github.ref_type }}" -eq "tag") { $ver = "${{ github.ref_name }}".TrimStart('v') }
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" installer/setup.iss
           Get-ChildItem installer/Output
 
