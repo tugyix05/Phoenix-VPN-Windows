@@ -1,7 +1,8 @@
 <Window x:Class="PhoenixVpnWindows.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Phoenix VPN" Height="420" Width="360"
+        Title="PGuard" Height="420" Width="360"
+        Icon="pguard.ico"
         WindowStartupLocation="CenterScreen" ResizeMode="NoResize">
     <Grid Margin="24">
         <Grid.RowDefinitions>
@@ -12,7 +13,7 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0" Text="Phoenix VPN" FontSize="28" FontWeight="Bold"
+        <TextBlock Grid.Row="0" Text="PGuard" FontSize="28" FontWeight="Bold"
                    HorizontalAlignment="Center" Margin="0,8,0,0"/>
         <TextBlock Grid.Row="0" Text="for Windows" FontSize="13" Foreground="Gray"
                    HorizontalAlignment="Center" Margin="0,44,0,0"/>
