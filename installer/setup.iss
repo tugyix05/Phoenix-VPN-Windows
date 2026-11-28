@@ -29,8 +29,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Files]
 Source: "..\publish\{#ExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\publish\tunnel.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\publish\wireguard.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\publish\Native\tunnel.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\publish\Native\wireguard.dll"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#ExeName}"
