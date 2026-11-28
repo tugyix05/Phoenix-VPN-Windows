@@ -41,13 +41,34 @@ jobs:
           Copy-Item $dll "$env:GITHUB_WORKSPACE\src\PhoenixVpnWindows\Native\wireguard.dll" -Force
           Get-Item $dll | Select-Object Length
 
+      # Research (2026-11-28) verified the csproj config in run 8 is correct,
+      # but the CI log never proved the DLLs actually landed in the project's
+      # Native/ folder (steps 4-5 only checked the SOURCE files). Prove it
+      # here, and fail loudly if either DLL is missing — a silent skip is
+      # what made run 7/8 fail at the installer step.
+      - name: Verify native DLLs in project
+        shell: pwsh
+        run: |
+          $t = "$env:GITHUB_WORKSPACE\src\PhoenixVpnWindows\Native\tunnel.dll"
+          $w = "$env:GITHUB_WORKSPACE\src\PhoenixVpnWindows\Native\wireguard.dll"
+          if (-not (Test-Path $t)) { throw "tunnel.dll missing from src\PhoenixVpnWindows\Native\" }
+          if (-not (Test-Path $w)) { throw "wireguard.dll missing from src\PhoenixVpnWindows\Native\" }
+          Get-ChildItem "$env:GITHUB_WORKSPACE\src\PhoenixVpnWindows\Native" | Select-Object Name, Length
+
       - name: Publish single-file exe
         shell: pwsh
         run: |
           $ver = "1.0.0-dev"
           if ("${{ github.ref_type }}" -eq "tag") { $ver = "${{ github.ref_name }}".TrimStart('v') }
           dotnet publish src/PhoenixVpnWindows/PhoenixVpnWindows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$ver -o publish
-          Get-ChildItem publish | Select-Object Name, Length
+          # Deterministic: place the DLLs where setup.iss looks, bypassing
+          # MSBuild item evaluation entirely (run 8 proved the csproj is
+          # correct locally, yet CI's publish left them out — a CI-env
+          # discrepancy). If MSBuild already put them there, this is a
+          # harmless overwrite with the same files.
+          New-Item -ItemType Directory -Force -Path publish\Native | Out-Null
+          Copy-Item src\PhoenixVpnWindows\Native\*.dll publish\Native\ -Force
+          Get-ChildItem publish -Recurse | Select-Object FullName, Length
 
       - name: Build installer
         shell: pwsh
@@ -71,7 +92,7 @@ jobs:
         with:
           files: installer/Output/*.exe
           body: |
-            Phoenix VPN for Windows ${{ github.ref_name }} — Windows installer (setup exe).
+            PGuard ${{ github.ref_name }} — Windows installer (setup exe).
             Single app: Phoenix-style parallel probing + scanner feed, no official WireGuard app needed.
             Unsigned: Windows SmartScreen "Unknown publisher" warning is expected.
             Requires admin (one-time, for the tunnel service + driver).
