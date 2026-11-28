@@ -23,7 +23,7 @@ public static class UpdateChecker
     static UpdateChecker()
     {
         // GitHub API requires a User-Agent.
-        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PhoenixVpnWindows");
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd("PGuard");
     }
 
     /// <summary>
