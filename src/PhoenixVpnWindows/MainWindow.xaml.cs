@@ -111,13 +111,13 @@ public partial class MainWindow : Window
             else
             {
                 MessageBox.Show("Could not parse that .conf (needs [Interface] PrivateKey + Address and [Peer] PublicKey).",
-                    "Phoenix VPN", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    "PGuard", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
         catch (Exception ex)
         {
             MessageBox.Show($"Import failed: {ex.Message}",
-                "Phoenix VPN", MessageBoxButton.OK, MessageBoxImage.Error);
+                "PGuard", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 }
