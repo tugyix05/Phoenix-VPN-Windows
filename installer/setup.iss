@@ -1,0 +1,44 @@
+; Phoenix VPN for Windows installer script (Inno Setup 6)
+; Build from repo root: ISCC.exe /DAppVersion=1.0.0 installer/setup.iss
+; Requires admin: the tunnel runs as a Windows service and the
+; WireGuardNT driver is installed on first adapter creation.
+
+#define AppName "Phoenix VPN"
+#define ExeName "PhoenixVpnWindows.exe"
+
+[Setup]
+AppId={{7A3F1B2C-9D4E-4F8A-A1C5-3E6B9D0F5A2C}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+AppPublisher=Phoenix
+DefaultDirName={autopf}\{#AppName}
+DefaultGroupName={#AppName}
+OutputDir=Output
+OutputBaseFilename=PhoenixVPN-Setup-{#AppVersion}
+UninstallDisplayIcon={app}\{#ExeName}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Files]
+Source: "..\publish\{#ExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\publish\tunnel.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\publish\wireguard.dll"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\{#AppName}"; Filename: "{app}\{#ExeName}"
+Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#ExeName}"; Tasks: desktopicon
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a &desktop icon"; GroupDescription: "Additional icons:"; Flags: unchecked
+
+[Run]
+Filename: "{app}\{#ExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
