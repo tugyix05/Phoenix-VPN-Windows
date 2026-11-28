@@ -1,4 +1,4 @@
-# Phoenix VPN for Windows
+# PGuard
 
 One Windows app (single .exe + installer), standalone — the official
 WireGuard app is NOT needed. Phoenix-style: fetch the scanner feed, probe
