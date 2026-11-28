@@ -80,6 +80,28 @@ How one tap connects (same as Phoenix VPN v1.72+ parallel walk):
   (re-probe). No tabs, no settings maze.
 - Drop handling v1: tunnel down / no handshake → re-probe (max 3 rounds),
   then stop with "No endpoint connected". No auto-reconnect loop.
+
+## Resilience v1 (user 2026-11-28 15:58 — Phoenix VPN's network errors as lessons, NOT deferred for PGuard)
+
+Phoenix Android hit two failure modes; PGuard handles both from v1.
+- **Idle-stall (data flows, then internet dies while tunnel is up):** the
+  2026-11-24 Phoenix incident — tunnel up, handshake OK, DATA rising, live
+  PING worked, internet dead (route/NAT-state stuck). WireGuard's own
+  rx/handshake watchdog is BLIND to it (ping replies are rx, so rx never
+  goes flat). PGuard fix: HTTP GET `https://connectivitycheck.gstatic.com/generate_204`
+  (expect 204) through the tunnel every 15s while Connected. 2 consecutive
+  failures WITH the underlying network up = endpoint dead → failover
+  (disconnect + re-probe, same as Refresh). Gate: if the underlying network
+  itself is down (`NetworkInterface.GetIsNetworkAvailable()` false), do NOT
+  failover — just wait. Failover cap: max 3 health-triggered failovers in
+  5 minutes, then stop with a message (no infinite flap loop).
+- **Network flap (line drops briefly, then returns):** when the network
+  drops and comes back, PGuard MUST auto-reconnect. Watch
+  `NetworkChange.NetworkAvailabilityChanged` (+ `NetworkAddressChanged`);
+  on network-available, if the user still wants the VPN on (desired state),
+  re-run Connect (re-probe). Desired state: true when the user taps
+  Connect, false when they tap Disconnect. No reconnect when the user
+  deliberately disconnected.
 - Name: "PGuard" (user's call, 2026-11-28).
 
 ## Open questions — ask BEFORE / at build start (do not guess)
@@ -95,8 +117,10 @@ How one tap connects (same as Phoenix VPN v1.72+ parallel walk):
 
 ## Out of scope for v1 (do NOT bundle)
 
-- The deferred Phoenix idle-stall HTTP-probe fix (user deferred 2026-11-24;
-  raise only next time Phoenix VPN itself is fixed, never build on reminder).
+- The deferred Phoenix idle-stall HTTP-probe fix is deferred ONLY for
+  Phoenix VPN (Android) itself (user deferred 2026-11-24; raise only next
+  time Phoenix VPN itself is fixed, never build on reminder). For PGuard
+  it is IN scope — see "Resilience v1" above (user 2026-11-28 15:58).
 - Auto-start on boot, kill-switch, multi-profile, location choice
   (WireGuard WARP = own-country IP only — same note as on ipmh).
 
