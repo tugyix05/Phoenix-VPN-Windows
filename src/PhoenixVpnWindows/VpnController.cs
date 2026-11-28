@@ -1,10 +1,23 @@
-// Phoenix VPN for Windows — connection controller.
+// PGuard — connection controller.
 // One tap connects, Phoenix-style: fetch feed → probe all endpoints in
 // parallel (first-wins) → start exactly ONE tunnel to the winner.
 // No winner in 3 rounds → "No endpoint connected" (Phoenix's exhausted
 // message) and stop. No auto-reconnect loop in v1.
+//
+// Resilience (user 2026-11-28 15:58 — Phoenix VPN's network errors as
+// lessons, built in from v1, NOT deferred):
+//  - Idle-stall: tunnel up, handshake OK, data flowed, then internet dies
+//    (route/NAT-state stuck; Phoenix 2026-11-24). WireGuard's own
+//    rx/handshake watchdog is blind to it (ping replies are rx). Fix:
+//    HTTP generate_204 health check through the tunnel every 15s;
+//    2 consecutive failures with the network up = endpoint dead → failover.
+//  - Network flap: line drops briefly and returns → auto-reconnect.
+//    Watch NetworkChange.NetworkAvailabilityChanged; on network-available,
+//    re-connect if the user still wants the VPN on (DesiredOn).
 
 using System.IO;
+using System.Net.Http;
+using System.Net.NetworkInformation;
 using PhoenixVpnWindows.Core;
 using Tunnel;
 
@@ -28,6 +41,21 @@ public sealed class VpnController
     private readonly string _confPath;
     private CancellationTokenSource? _cts;
 
+    // ---- resilience state ----
+    /// <summary>True when the user wants the VPN on (tapped Connect, not Disconnect).</summary>
+    public bool DesiredOn { get; private set; }
+    private Timer? _healthTimer;
+    private int _consecutiveHealthFailures;
+    private readonly List<DateTime> _failoverTimes = new();
+    private int _resilienceBusy; // 0 = free, 1 = an auto failover/reconnect is running
+    private bool _failoverBlocked; // cap hit: stop auto-failover until a manual Connect
+    private static readonly HttpClient HealthHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private const string HealthUrl = "https://connectivitycheck.gstatic.com/generate_204";
+    private const int HealthIntervalSeconds = 15;
+    private const int HealthFailuresToFailover = 2;
+    private const int MaxFailoversPerWindow = 3;
+    private static readonly TimeSpan FailoverWindow = TimeSpan.FromMinutes(5);
+
     public VpnStatus Status { get; private set; } = VpnStatus.Disconnected;
     public Endpoint? CurrentEndpoint { get; private set; }
     public string StatusMessage { get; private set; } = "Disconnected";
@@ -43,6 +71,8 @@ public sealed class VpnController
         Directory.CreateDirectory(_appDir);
         _confPath = Path.Combine(_appDir, "pguard.conf");
         LoadIdentity();
+        // Network flap: line drops briefly and returns -> auto-reconnect.
+        NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
     }
 
     // ---- identity (imported .conf, stays on this PC only) ----
@@ -77,6 +107,13 @@ public sealed class VpnController
 
     public async Task ConnectAsync()
     {
+        // The user wants the VPN on (manual tap, failover, or network-return
+        // auto-reconnect all funnel here). A manual tap also resets the
+        // failover cap, so a fresh attempt is never blocked by an old cap.
+        DesiredOn = true;
+        _failoverBlocked = false;
+        _failoverTimes.Clear();
+        _consecutiveHealthFailures = 0;
         // No identity yet: auto-fetch a fresh .conf from the generator
         // (pguard.val.run) and store it — one fetch, reused afterwards.
         // Manual import (Import .conf button) always overrides it.
@@ -128,10 +165,13 @@ public sealed class VpnController
             if (connected)
             {
                 SetStatus(VpnStatus.Connected, $"Connected — {winner.Value.Endpoint}");
+                StartHealthMonitor();
             }
             else
             {
-                await DisconnectAsync().ConfigureAwait(false);
+                // Handshake never landed: tear the tunnel down but keep
+                // DesiredOn true (the user still wants the VPN on).
+                await TeardownTunnelAsync().ConfigureAwait(false);
                 SetStatus(VpnStatus.NoEndpoint, "No endpoint connected");
             }
         }
@@ -145,7 +185,18 @@ public sealed class VpnController
         }
     }
 
+    /// <summary>User-initiated disconnect: VPN off, no auto-reconnect.</summary>
     public async Task DisconnectAsync()
+    {
+        DesiredOn = false;
+        StopHealthMonitor();
+        await TeardownTunnelAsync().ConfigureAwait(false);
+        SetStatus(VpnStatus.Disconnected, "Disconnected");
+    }
+
+    /// <summary>Remove the tunnel service without touching DesiredOn (used by
+    /// failover and by the connect-failure path).</summary>
+    private async Task TeardownTunnelAsync()
     {
         _cts?.Cancel();
         _cts = null;
@@ -155,7 +206,6 @@ public sealed class VpnController
             await Task.Run(() => Service.Remove(_confPath, waitForStop: true)).ConfigureAwait(false);
         }
         catch { /* service already gone */ }
-        SetStatus(VpnStatus.Disconnected, "Disconnected");
     }
 
     private async Task<bool> WaitForHandshakeAsync(CancellationToken ct)
@@ -176,6 +226,123 @@ public sealed class VpnController
             await Task.Delay(500, ct).ConfigureAwait(false);
         }
         return false;
+    }
+
+    // ---- resilience: idle-stall detection + auto-reconnect ----
+
+    private void StartHealthMonitor()
+    {
+        StopHealthMonitor();
+        _consecutiveHealthFailures = 0;
+        _healthTimer = new Timer(
+            _ => _ = HealthCheckTickAsync(),
+            null,
+            TimeSpan.FromSeconds(HealthIntervalSeconds),
+            TimeSpan.FromSeconds(HealthIntervalSeconds));
+    }
+
+    private void StopHealthMonitor()
+    {
+        _healthTimer?.Dispose();
+        _healthTimer = null;
+        _consecutiveHealthFailures = 0;
+    }
+
+    /// <summary>Idle-stall probe: HTTP generate_204 through the tunnel.
+    /// WireGuard's rx/handshake watchdog is blind to a stuck route (ping
+    /// replies are rx), so this is the detector that catches it. 2
+    /// consecutive failures with the network up = endpoint dead → failover.
+    /// If the network itself is down, it is an outage, not a stall — wait.</summary>
+    private async Task HealthCheckTickAsync()
+    {
+        try
+        {
+            if (Status != VpnStatus.Connected || _failoverBlocked)
+                return;
+            if (!NetworkInterface.GetIsNetworkAvailable())
+            {
+                _consecutiveHealthFailures = 0;
+                return;
+            }
+            var ok = false;
+            try
+            {
+                using var resp = await HealthHttp.GetAsync(HealthUrl).ConfigureAwait(false);
+                ok = resp.StatusCode == System.Net.HttpStatusCode.NoContent;
+            }
+            catch { ok = false; }
+            if (ok)
+            {
+                _consecutiveHealthFailures = 0;
+                return;
+            }
+            _consecutiveHealthFailures++;
+            if (_consecutiveHealthFailures >= HealthFailuresToFailover)
+            {
+                _consecutiveHealthFailures = 0;
+                await FailoverAsync().ConfigureAwait(false);
+            }
+        }
+        catch { /* health check never crashes the app */ }
+    }
+
+    /// <summary>Network flap: the line dropped and came back. Re-connect
+    /// only if the user still wants the VPN on and we are not already
+    /// connected or connecting.</summary>
+    private void OnNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
+    {
+        if (!e.IsAvailable || !DesiredOn)
+            return;
+        if (Status is VpnStatus.Connected or VpnStatus.Probing or VpnStatus.Connecting)
+            return;
+        _ = ReconnectAsync();
+    }
+
+    private async Task ReconnectAsync()
+    {
+        if (Interlocked.CompareExchange(ref _resilienceBusy, 1, 0) != 0)
+            return;
+        try
+        {
+            await ConnectAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _resilienceBusy, 0);
+        }
+    }
+
+    /// <summary>Idle-stall failover: switch to another endpoint. Capped at
+    /// 3 in 5 minutes — beyond that, stop auto-failover and let the user
+    /// tap Connect (which resets the cap).</summary>
+    private async Task FailoverAsync()
+    {
+        if (Interlocked.CompareExchange(ref _resilienceBusy, 1, 0) != 0)
+            return;
+        try
+        {
+            if (_failoverBlocked || !DesiredOn)
+                return;
+            var now = DateTime.UtcNow;
+            _failoverTimes.RemoveAll(t => now - t > FailoverWindow);
+            if (_failoverTimes.Count >= MaxFailoversPerWindow)
+            {
+                _failoverBlocked = true;
+                StopHealthMonitor();
+                SetStatus(VpnStatus.NoEndpoint, "Connection unstable — tap Connect to retry");
+                return;
+            }
+            _failoverTimes.Add(now);
+            StopHealthMonitor();
+            SetStatus(VpnStatus.Probing, "Connection stalled — switching endpoint…");
+            await TeardownTunnelAsync().ConfigureAwait(false);
+            SetStatus(VpnStatus.Disconnected, "Disconnected");
+            await ConnectAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _resilienceBusy, 0);
+        }
     }
 
     private void SetStatus(VpnStatus status, string message)
