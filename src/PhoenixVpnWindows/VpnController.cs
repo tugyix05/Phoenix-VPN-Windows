@@ -22,7 +22,7 @@ public enum VpnStatus
 
 public sealed class VpnController
 {
-    public const string TunnelName = "Phoenix";
+    public const string TunnelName = "PGuard";
 
     private readonly string _appDir;
     private readonly string _confPath;
@@ -39,9 +39,9 @@ public sealed class VpnController
     {
         _appDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "PhoenixVpnWindows");
+            "PGuard");
         Directory.CreateDirectory(_appDir);
-        _confPath = Path.Combine(_appDir, "phoenix.conf");
+        _confPath = Path.Combine(_appDir, "pguard.conf");
         LoadIdentity();
     }
 
