@@ -1,0 +1,152 @@
+# Phoenix VPN for Windows — single-app spec (v1)
+
+Prepared 2026-11-28 14:40+ Yangon, after the user's go-word.
+Status: SPEC ONLY — no code written, no build started. Build is for the main agent.
+
+## User's words (go-word)
+
+- 2026-11-28 14:30 Yangon (side chat Phoenix and P Tunnel): "Pc wiregurd က on/off ခဏခဏ လုပ်ပြီး ချိတ်နေရတယ် Phoenix vpn လို လုပ်လို့ရလား"
+- 2026-11-28 14:36: "Ip scanner နဲ့ ချိတ်လို့ရလား"
+- 2026-11-28 14:37: "Pc network မှာ ip scanner ထဲက ep တွေ အလုပ်လုပ်တယ်" (confirmed — design validated)
+- 2026-11-28 14:39: "ငါက app တစ်ခုတည်းသုံးချင်တာ နှစ်ခုပေါင်းပြီး phoenix vpn လို အလုပ်လုပ်ချင်တာ"
+- 2026-11-28 14:40: **"Single app build လုပ်" — GO-WORD GIVEN. Build authorized.**
+
+Superseded: the earlier helper + official-WireGuard-app plan. He explicitly rejected
+two apps. Do not re-offer the helper route.
+
+## What v1 is
+
+One Windows app (single .exe + installer), standalone — the official WireGuard
+app is NOT needed and can be uninstalled after the field test passes.
+Phoenix-like UI: big Connect / Disconnect, status, current endpoint shown.
+No config files to hunt for after first-run import.
+
+How one tap connects (same as Phoenix VPN v1.72+ parallel walk):
+1. Fetch the scanner feed (see below) — 20 endpoints.
+2. Probe ALL endpoints in parallel with raw-UDP handshake initiations
+   (fresh socket per flow = fresh CGNAT draw, same flow-lottery fix as Phoenix).
+3. First endpoint that answers wins; start exactly ONE tunnel to the winner.
+4. No winner in a round → re-roll all, up to 3 rounds → then show
+   "No endpoint connected" (Phoenix's exhausted message) and stop.
+
+## Verified facts (checked 2026-11-28, research stage)
+
+- Feed live: `https://raw.githubusercontent.com/tugyix05/Warp-IP-Scanner/main/endpoints.json`
+  — HTTP 200, 2,254 B, `updated_at 2026-11-26T13:23:22Z`, isp MPT,
+  20 endpoints, ALL port 500, `generator_url https://pguard.val.run/`,
+  `update_url` = haven Lovable route. Feed is the same one Phoenix pulls.
+- Probe constants, ported from Phoenix main (verified from GitHub main,
+  `WgProber.kt`, NOT the stale local tree):
+  - Initiation: 148-byte Noise_IKpsk2 handshake, MAC1 required, MAC2 zeros.
+  - Static private key: FIXED 32 zero bytes (dummy) — field-proven on MPT;
+    fresh random static keys never landed (wg_probe.py 0/45+). Ephemeral key
+    fresh random per initiation. Real account private key NEVER used in probing.
+  - Peer public key (Cloudflare WARP, public, same for all endpoints):
+    `bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=`
+  - Classification by SHAPE only: 92-byte type-2 packet = answer (responder
+    answers with ITS OWN session index — never match receiver index).
+    Type-3 cookie = alive but loaded, noted not counted.
+  - 2 flows (fresh sockets) per endpoint per round; round timeout ~2s +
+    300 ms grace; max 3 rounds. Winner's local UDP port reused as the
+    tunnel's ListenPort (Phoenix v1.77 R2 — the warmed flow is reused).
+- Tunnel engine path (researched, official upstream):
+  - `wireguard-windows` repo, `embeddable-dll-service`: `tunnel.dll` +
+    `wireguard.dll` (WireGuardNT), with a C# DemoUI host — the exact pattern
+    for a C# app embedding a tunnel. Exported entry `WireGuardTunnelService`,
+    plus `WireGuardGenerateKeypair`.
+  - Constraint that shapes the design: the tunnel runs as a Windows SERVICE
+    (`WireGuardTunnel$<Name>`), and the service MUST be created with
+    `SERVICE_SID_TYPE_UNRESTRICTED` or the driver refuses it. The C# host
+    registers/starts/stops that service; the UI itself is a normal app.
+  - `tunnel.dll` is built with Go 1.24.4 + llvm-mingw + Wintun 0.14.1
+    (upstream `build.cmd` downloads them).
+- Build path precedent: Phoenix Leecher builds on GitHub CI
+  `windows-latest` + `dotnet 8.0.x` (C# .NET 8 WPF, Inno Setup installer).
+  This VM has NO dotnet/Go toolchain — local build is not possible here;
+  CI is the path, same as Leecher.
+- Fallback when the feed is unreachable: the bundled trio, DEFAULT-3 rule —
+  162.159.192.28:500 / .26:500 / .18:500 (never ship with zero endpoints).
+
+## Design decisions (for the build)
+
+- Stack: C# .NET 8 WPF (same as Leecher — one stack for his Windows apps),
+  official `tunnel.dll` + `wireguard.dll` bundled, Inno Setup installer.
+- Identity: FIRST RUN imports his existing PC `.conf` (wgcf config) —
+  PrivateKey, Address, DNS stay on the PC only, never sent anywhere.
+  Alternative if his .conf is lost: generate a fresh one from the feed's
+  `generator_url` (pguard.val.run). Do NOT invent a new key silently.
+- UI v1 (Phoenix-like, minimal): Connect/Disconnect button, status
+  (Disconnected / Probing… / Connected), current endpoint + ping, Refresh
+  (re-probe). No tabs, no settings maze.
+- Drop handling v1: tunnel down / no handshake → re-probe (max 3 rounds),
+  then stop with "No endpoint connected". No auto-reconnect loop.
+- Name (working title): "Phoenix VPN for Windows". Final name is his call.
+
+## Open questions — ask BEFORE / at build start (do not guess)
+
+1. Which `.conf` does he use on the PC now — the wgcf one? He will need to
+   point the new app at it once (or paste its contents). Private key never
+   leaves the PC.
+2. Does he have admin rights on the PC? One-time admin is needed for the
+   service + driver install. If not admin, the service model cannot install.
+3. Repo location for the new app (tugyix05 org — myokooo2004 is banned, never
+   use it; never GitHub for mods, but this is his own app like Phoenix/Leecher).
+4. Windows version (10/11, 64-bit assumed — confirm if the installer fails).
+
+## Out of scope for v1 (do NOT bundle)
+
+- The deferred Phoenix idle-stall HTTP-probe fix (user deferred 2026-11-24;
+  raise only next time Phoenix VPN itself is fixed, never build on reminder).
+- Auto-start on boot, kill-switch, multi-profile, location choice
+  (WireGuard WARP = own-country IP only — same note as on ipmh).
+
+## Definition of done (field test on his PC)
+
+1. Installs without the official WireGuard app present; one-time admin prompt only.
+2. First run imports his `.conf`; one tap on Connect connects first try
+   (no manual on/off toggling), endpoint shown, internet works.
+3. Disconnect works; reconnect re-probes and lands again.
+4. Official WireGuard app uninstalled only AFTER 1–3 pass.
+5. Installer + version recorded; link delivered in a code block (his rule).
+
+## Verification log (main agent, 2026-11-28)
+
+- **Prober VERIFIED byte-identical (2026-11-28 15:05):** C# `WgProber.BuildInitiation`
+  (BouncyCastle, ported from Phoenix main WgProber.kt) produces a 148-byte
+  initiation BYTE-IDENTICAL to an independent Python reference
+  (`cryptography` + hashlib, same fixed inputs: ephemeral priv 32x 0x02,
+  TAI64N unix 1700000000, sender index 12345). Both follow Noise_IKpsk2 and
+  match wireguard-go noise-protocol.go construction. Structure confirmed:
+  type=1, sender index LE, MAC1 at 116, MAC2 zeros at 132.
+  Reference script: `~/workspace/tmp/ref_initiation.py`; C# dump: `/tmp/initiation.bin`.
+- **Live probe NOT verifiable from this VM:** outbound UDP is blocked by the
+  sandbox ("Operation not permitted" for all UDP, incl. DNS 8.8.8.8:53).
+  ProbeTest returns NO WINNER here for that reason only — NOT a packet bug.
+  Ground truth is the user's PC field test on MPT (UDP allowed there).
+- **Feed verified live:** endpoints.json HTTP 200, 20 endpoints, all :500.
+- **dotnet SDK 8.0.428 installed** at `~/workspace/dotnet-sdk` (local compile
+  verification works for the net8.0 Core library; WPF app builds on CI).
+- **WPF app BUILDS (2026-11-28 15:00):** full solution compiles — Core
+  (net8.0) + WPF app (net8.0-windows, UseWPF) + ProbeTest. Verified locally
+  with `-p:EnableWindowsTargeting=true` (0 errors). `dotnet publish`
+  produces a single-file self-contained exe (162 MB). Native DLLs
+  (tunnel.dll, wireguard.dll) are NOT in the local build — CI builds
+  tunnel.dll from wireguard-windows and downloads wireguard.dll, then
+  bundles both. Installer (Inno Setup, admin) + CI workflow written.
+  Code is ready to push — BLOCKED on repo location (user has not answered).
+- **Go detour abandoned:** initial Go + wireguard-go plan dropped in favour of
+  this spec's C# WPF + official tunnel.dll approach. Go scratch dir removed.
+
+## Sources
+
+- Side chat Phoenix and P Tunnel, 2026-11-28 14:30–14:40 Yangon (user messages
+  above; go-word "Single app build လုပ်" 14:40:41 Yangon).
+- Feed: https://raw.githubusercontent.com/tugyix05/Warp-IP-Scanner/main/endpoints.json
+  (live-checked 2026-11-28, HTTP 200, 20 endpoints, all :500).
+- Probe: https://raw.githubusercontent.com/tugyix05/Phoenix-VPN/main/app/src/main/java/com/phoenix/phoenixvpn/vpn/WgProber.kt
+  (GitHub main, read 2026-11-28).
+- Engine: WireGuard/wireguard-windows `embeddable-dll-service`
+  (https://deepwiki.com/WireGuard/wireguard-windows/12.2-embeddable-dll-service)
+  and amneziawg-windows build docs (Go 1.24.4 / Wintun 0.14.1).
+- CI precedent: ~/workspace/phoenix-leecher/.github/workflows/build.yml
+  (windows-latest, dotnet 8.0.x).
