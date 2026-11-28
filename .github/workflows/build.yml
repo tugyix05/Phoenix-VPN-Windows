@@ -1,0 +1,76 @@
+name: Build Phoenix VPN for Windows
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      # --- Native WireGuard DLLs (official wireguard-windows embeddable service) ---
+      - name: Build tunnel.dll (amd64)
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/WireGuard/wireguard-windows.git wg-win
+          cd wg-win\embeddable-dll-service
+          cmd /c build.bat
+          if (-not (Test-Path amd64\tunnel.dll)) { throw "tunnel.dll not built" }
+          Copy-Item amd64\tunnel.dll $env:GITHUB_WORKSPACE\src\PhoenixVpnWindows\Native\tunnel.dll -Force
+          Get-Item amd64\tunnel.dll | Select-Object Length
+
+      - name: Download wireguard.dll (WireGuardNT amd64)
+        shell: pwsh
+        run: |
+          $zip = "$env:TEMP\wireguard-nt.zip"
+          Invoke-WebRequest -Uri "https://download.wireguard.com/wireguard-nt/wireguard-nt-1.1.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath "$env:TEMP\wgnt" -Force
+          $dll = "$env:TEMP\wgnt\wireguard-nt\bin\amd64\wireguard.dll"
+          if (-not (Test-Path $dll)) { throw "wireguard.dll not found in zip" }
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\src\PhoenixVpnWindows\Native" | Out-Null
+          Copy-Item $dll "$env:GITHUB_WORKSPACE\src\PhoenixVpnWindows\Native\wireguard.dll" -Force
+          Get-Item $dll | Select-Object Length
+
+      - name: Publish single-file exe
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart('v')
+          if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.0.0-dev" }
+          dotnet publish src/PhoenixVpnWindows/PhoenixVpnWindows.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$ver -o publish
+          Get-ChildItem publish | Select-Object Name, Length
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $ver = "${{ github.ref_name }}".TrimStart('v')
+          if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "0.0.0-dev" }
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" installer/setup.iss
+          Get-ChildItem installer/Output
+
+      - name: Upload installer artifact (for VT scan before release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-vpn-windows-installer
+          path: installer/Output/*.exe
+          if-no-files-found: error
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: installer/Output/*.exe
+          body: |
+            Phoenix VPN for Windows ${{ github.ref_name }} — Windows installer (setup exe).
+            Single app: Phoenix-style parallel probing + scanner feed, no official WireGuard app needed.
+            Unsigned: Windows SmartScreen "Unknown publisher" warning is expected.
+            Requires admin (one-time, for the tunnel service + driver).
