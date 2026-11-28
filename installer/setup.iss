@@ -3,8 +3,8 @@
 ; Requires admin: the tunnel runs as a Windows service and the
 ; WireGuardNT driver is installed on first adapter creation.
 
-#define AppName "Phoenix VPN"
-#define ExeName "PhoenixVpnWindows.exe"
+#define AppName "PGuard"
+#define ExeName "PGuard.exe"
 
 [Setup]
 AppId={{7A3F1B2C-9D4E-4F8A-A1C5-3E6B9D0F5A2C}
@@ -15,7 +15,8 @@ AppPublisher=Phoenix
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 OutputDir=Output
-OutputBaseFilename=PhoenixVPN-Setup-{#AppVersion}
+OutputBaseFilename=PGuard-Setup-{#AppVersion}
+SetupIconFile=..\src\PhoenixVpnWindows\pguard.ico
 UninstallDisplayIcon={app}\{#ExeName}
 Compression=lzma2/max
 SolidCompression=yes
