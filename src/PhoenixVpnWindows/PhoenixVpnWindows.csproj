@@ -11,7 +11,7 @@
     <AssemblyName>PGuard</AssemblyName>
     <RootNamespace>PhoenixVpnWindows</RootNamespace>
     <ApplicationIcon>pguard.ico</ApplicationIcon>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <!-- Single-file Windows exe -->
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
