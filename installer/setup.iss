@@ -42,4 +42,10 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#ExeName}"; Tasks: desktopic
 Name: "desktopicon"; Description: "Create a &desktop icon"; GroupDescription: "Additional icons:"; Flags: unchecked
 
 [Run]
-Filename: "{app}\{#ExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#ExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent runascurrentuser
+; runascurrentuser (v1.0.2): the postinstall flag makes [Run] launch as the
+; ORIGINAL non-elevated user by default, so a requireAdministrator exe failed
+; with CreateProcess code 740 (field test 2026-11-29). runascurrentuser makes
+; the launched app inherit Setup's admin credentials instead, so the
+; auto-launch works directly. (Inno Setup [Run] docs: "This is the default
+; behavior when the postinstall flag is not used.")
