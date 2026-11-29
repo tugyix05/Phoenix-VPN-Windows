@@ -40,30 +40,66 @@ public static class Feed
     /// <summary>
     /// Fetch the live feed and return its endpoints (publisher order).
     /// Relay-first (like Phoenix): Lovable relay, then GitHub raw, then the
-    /// bundled trio when both are unreachable or malformed.
+    /// cached feed (last-known good), then the bundled trio when all are
+    /// unreachable or malformed.
     /// An explicit url overrides the order (single attempt, for tests).
+    /// When cachePath is set, a successful live fetch is saved there
+    /// (best-effort) so a later Connect can use it when the feed is down.
     /// </summary>
     public static async Task<IReadOnlyList<Endpoint>> FetchEndpointsAsync(
-        string? url = null, CancellationToken ct = default)
+        string? url = null, string? cachePath = null, CancellationToken ct = default)
     {
         if (url is not null)
         {
-            return await TryFetchAsync(url, ct).ConfigureAwait(false)
-                ?? BundledTrio;
+            var single = await TryFetchAsync(url, ct).ConfigureAwait(false);
+            return single?.Endpoints ?? BundledTrio;
         }
 
-        return await TryFetchAsync(RelayUrl, ct).ConfigureAwait(false)
-            ?? await TryFetchAsync(FeedUrl, ct).ConfigureAwait(false)
-            ?? BundledTrio;
+        var relay = await TryFetchAsync(RelayUrl, ct).ConfigureAwait(false);
+        if (relay is not null)
+        {
+            WriteCacheBestEffort(cachePath, relay.Value.Json);
+            return relay.Value.Endpoints;
+        }
+
+        var raw = await TryFetchAsync(FeedUrl, ct).ConfigureAwait(false);
+        if (raw is not null)
+        {
+            WriteCacheBestEffort(cachePath, raw.Value.Json);
+            return raw.Value.Endpoints;
+        }
+
+        // Live feed unreachable: fall back to the cached feed
+        // (last-known good) before the bundled trio.
+        var cached = TryReadCache(cachePath);
+        if (cached is not null)
+            return cached;
+
+        return BundledTrio;
     }
 
-    /// <summary>One feed URL: parsed endpoint list, or null on any failure.</summary>
-    private static async Task<IReadOnlyList<Endpoint>?> TryFetchAsync(
+    /// <summary>One feed URL: parsed endpoint list + raw JSON, or null on any failure.</summary>
+    private static async Task<(IReadOnlyList<Endpoint> Endpoints, string Json)?> TryFetchAsync(
         string url, CancellationToken ct)
     {
         try
         {
             var json = await Http.GetStringAsync(url, ct).ConfigureAwait(false);
+            var list = ParseEndpoints(json);
+            return list is null ? null : (list, json);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Parse a feed JSON document into endpoints (publisher order).
+    /// Returns null when the document has no usable "endpoints" array.</summary>
+    private static IReadOnlyList<Endpoint>? ParseEndpoints(string json)
+    {
+        try
+        {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (!root.TryGetProperty("endpoints", out var arr) ||
@@ -91,6 +127,38 @@ public static class Feed
             }
 
             return list.Count > 0 ? list : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Best-effort: save the raw feed JSON to the cache file.
+    /// Never throws — a failed cache write must not break the connect.</summary>
+    private static void WriteCacheBestEffort(string? cachePath, string json)
+    {
+        if (cachePath is null)
+            return;
+        try
+        {
+            File.WriteAllText(cachePath, json);
+        }
+        catch { /* cache write is best-effort */ }
+    }
+
+    /// <summary>Best-effort: read the cached feed and parse it with the
+    /// same parsing as a live fetch. Null when the cache file is missing
+    /// or unparsable.</summary>
+    private static IReadOnlyList<Endpoint>? TryReadCache(string? cachePath)
+    {
+        if (cachePath is null)
+            return null;
+        try
+        {
+            if (!File.Exists(cachePath))
+                return null;
+            return ParseEndpoints(File.ReadAllText(cachePath));
         }
         catch
         {
