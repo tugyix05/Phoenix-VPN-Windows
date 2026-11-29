@@ -133,6 +133,14 @@ public sealed class VpnController
 
     public async Task ConnectAsync()
     {
+        // Don't start a second connect while one is already running.
+        // (This guard MUST be at the top: the fresh-config fetch below sets
+        // Status to Probing, so a guard placed after the fetch would always
+        // trip on first run and the connect would never proceed — field test
+        // 2026-11-29: stuck on "Getting a fresh config…" until restart.)
+        if (Status is VpnStatus.Probing or VpnStatus.Connecting or VpnStatus.Connected)
+            return;
+
         // The user wants the VPN on (manual tap, failover, or network-return
         // auto-reconnect all funnel here). A manual tap also resets the
         // failover cap, so a fresh attempt is never blocked by an old cap.
@@ -157,8 +165,6 @@ public sealed class VpnController
                 return;
             }
         }
-        if (Status is VpnStatus.Probing or VpnStatus.Connecting or VpnStatus.Connected)
-            return;
 
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
