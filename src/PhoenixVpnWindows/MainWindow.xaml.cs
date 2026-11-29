@@ -15,6 +15,9 @@ public partial class MainWindow : Window
 {
     private readonly VpnController _vpn = new();
     private UpdateInfo? _update;
+    private readonly System.Windows.Threading.DispatcherTimer _transferTimer;
+    private System.Windows.Forms.NotifyIcon? _trayIcon;
+    private bool _allowClose; // only the tray Exit handler sets this true
 
     public MainWindow()
     {
@@ -26,6 +29,33 @@ public partial class MainWindow : Window
             StatusText.Text = "Tap Connect — a fresh config is fetched automatically";
         }
         _ = CheckForUpdateAsync();
+
+        // Transfer counter: live 1s refresh while connected (no-ops otherwise).
+        _transferTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(1),
+        };
+        _transferTimer.Tick += TransferTimer_Tick;
+        _transferTimer.Start();
+
+        // System tray icon: PGuard lives in the tray. × only hides the
+        // window; only tray → Exit quits the app.
+        _trayIcon = new System.Windows.Forms.NotifyIcon
+        {
+            Text = "PGuard",
+            Visible = true,
+        };
+        var iconStream = System.Windows.Application.GetResourceStream(new Uri("pguard.ico", UriKind.Relative));
+        if (iconStream is not null)
+            _trayIcon.Icon = new System.Drawing.Icon(iconStream.Stream);
+        var menu = new System.Windows.Forms.ContextMenuStrip();
+        var exitItem = new System.Windows.Forms.ToolStripMenuItem("Exit");
+        exitItem.Click += TrayExit_Click;
+        menu.Items.Add(exitItem);
+        _trayIcon.ContextMenuStrip = menu;
+        _trayIcon.Click += TrayIcon_Click;
+        _trayIcon.DoubleClick += TrayIcon_Click;
+        Closing += MainWindow_Closing;
     }
 
     /// <summary>Check GitHub for a newer app release (like Phoenix VPN's updater).</summary>
@@ -59,7 +89,7 @@ public partial class MainWindow : Window
     {
         Dispatcher.Invoke(() =>
         {
-            StatusText.Text = _vpn.StatusMessage;
+            StatusText.Text = _vpn.Status == VpnStatus.Disconnected ? "" : _vpn.StatusMessage;
             EndpointText.Text = _vpn.CurrentEndpoint is null
                 ? ""
                 : $"Endpoint: {_vpn.CurrentEndpoint}";
@@ -72,6 +102,71 @@ public partial class MainWindow : Window
             ConnectButton.IsEnabled = _vpn.Status is not (VpnStatus.Probing or VpnStatus.Connecting);
             RefreshButton.IsEnabled = _vpn.Status == VpnStatus.Connected;
         });
+    }
+
+    private void TransferTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_vpn.Status != VpnStatus.Connected)
+        {
+            TransferText.Text = "";
+            return;
+        }
+        var t = _vpn.GetTransferBytes();
+        TransferText.Text = t is null
+            ? ""
+            : $"Transfer: Received {FormatBytes(t.Value.RxBytes)} · Sent {FormatBytes(t.Value.TxBytes)}";
+    }
+
+    private static string FormatBytes(ulong bytes)
+    {
+        const double KB = 1024.0;
+        const double MB = KB * 1024.0;
+        const double GB = MB * 1024.0;
+        return bytes switch
+        {
+            < 1024 => $"{bytes} B",
+            < 1024 * 1024 => $"{bytes / KB:F1} KB",
+            < 1024 * 1024 * 1024 => $"{bytes / MB:F1} MB",
+            _ => $"{bytes / GB:F1} GB",
+        };
+    }
+
+    /// <summary>Tray icon click/double-click: restore the hidden window.</summary>
+    private void TrayIcon_Click(object? sender, EventArgs e)
+    {
+        Show();
+        ShowInTaskbar = true;
+        WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    /// <summary>Tray → Exit: the only way to quit the app.</summary>
+    private async void TrayExit_Click(object? sender, EventArgs e)
+    {
+        _allowClose = true;
+        if (_vpn.Status == VpnStatus.Connected)
+            await _vpn.DisconnectAsync();
+        Close();
+    }
+
+    private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        if (!_allowClose)
+        {
+            // × only hides the window; the app keeps running in the tray
+            // (VPN stays connected if connected).
+            e.Cancel = true;
+            Hide();
+            ShowInTaskbar = false;
+            return;
+        }
+        // Actually quitting (tray → Exit): remove the tray icon.
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Visible = false;
+            _trayIcon.Dispose();
+            _trayIcon = null;
+        }
     }
 
     private async void ConnectButton_Click(object sender, RoutedEventArgs e)
@@ -94,7 +189,7 @@ public partial class MainWindow : Window
 
     private void ImportButton_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFileDialog
+        var dlg = new Microsoft.Win32.OpenFileDialog
         {
             Title = "Import your WireGuard .conf",
             Filter = "WireGuard config (*.conf)|*.conf|All files (*.*)|*.*",
@@ -110,13 +205,13 @@ public partial class MainWindow : Window
             }
             else
             {
-                MessageBox.Show("Could not parse that .conf (needs [Interface] PrivateKey + Address and [Peer] PublicKey).",
+                System.Windows.MessageBox.Show("Could not parse that .conf (needs [Interface] PrivateKey + Address and [Peer] PublicKey).",
                     "PGuard", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Import failed: {ex.Message}",
+            System.Windows.MessageBox.Show($"Import failed: {ex.Message}",
                 "PGuard", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
