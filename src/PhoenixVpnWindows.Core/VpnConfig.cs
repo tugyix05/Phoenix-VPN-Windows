@@ -23,17 +23,26 @@ public static class VpnConfig
     /// <summary>Config generator: GET returns a fresh WireGuard .conf (new private key each request).</summary>
     public const string GeneratorUrl = "https://pguard.val.run/";
 
+    /// <summary>Lovable .conf relay (tugyi9776 account, project pguard-conf-proxy): proxies pguard.val.run server-side; reachable without VPN where pguard.val.run is not. Tried first.</summary>
+    public const string ConfRelayUrl = "https://pguard-conf-proxy.lovable.app/api/pguard-conf";
+
     private static readonly HttpClient Http = new()
     {
         Timeout = TimeSpan.FromSeconds(15),
     };
 
-    /// <summary>Fetch a fresh .conf from the generator (pguard.val.run). Returns null on failure.</summary>
+    /// <summary>Fetch a fresh .conf: Lovable relay first, then the generator directly. Returns null on failure.</summary>
     public static async Task<string?> FetchFreshConfAsync(CancellationToken ct = default)
+    {
+        return await TryFetchConfAsync(ConfRelayUrl, ct).ConfigureAwait(false)
+            ?? await TryFetchConfAsync(GeneratorUrl, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<string?> TryFetchConfAsync(string url, CancellationToken ct)
     {
         try
         {
-            var text = await Http.GetStringAsync(GeneratorUrl, ct).ConfigureAwait(false);
+            var text = await Http.GetStringAsync(url, ct).ConfigureAwait(false);
             return string.IsNullOrWhiteSpace(text) ? null : text;
         }
         catch
