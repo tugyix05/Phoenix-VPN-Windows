@@ -135,12 +135,26 @@ Phoenix Android hit two failure modes; PGuard handles both from v1.
 
 ## Verification log (main agent, 2026-11-28)
 
-- **Prober VERIFIED byte-identical (2026-11-28 15:05):** C# `WgProber.BuildInitiation`
-  (BouncyCastle, ported from Phoenix main WgProber.kt) produces a 148-byte
-  initiation BYTE-IDENTICAL to an independent Python reference
-  (`cryptography` + hashlib, same fixed inputs: ephemeral priv 32x 0x02,
-  TAI64N unix 1700000000, sender index 12345). Both follow Noise_IKpsk2 and
-  match wireguard-go noise-protocol.go construction. Structure confirmed:
+- **Research FULL report arrived (2026-11-28 16:07, saved to
+  `~/workspace/research_notes/pguard-ci-20261128/report.md`):** headline
+  confirmed — run 8's config is verified correct and should pass. Key
+  verified facts: `None` + `CopyToPublishDirectory` is the correct
+  mechanism (Link flattens to publish root); `Exists()` resolves against
+  the dotnet process CWD, not the project dir (MSBuild issue #13237) —
+  the `$(MSBuildProjectDirectory)` fix is the correct one; `global.json`
+  is the ONLY thing that stops the muxer picking SDK 11 (setup-dotnet's
+  `dotnet-version: '8.0.x'` alone does not); setup.iss relative paths
+  resolve against the script's dir (run-5 fix was right); ISCC path
+  correct. **.NET 8 is EOL since 2026-11-10** — 8.0.428 is the FINAL
+  .NET 8 SDK, no more security updates; plan a .NET 10 (LTS) move later,
+  NOT mid-fix. **Post-run-9 cleanup (robustness, not fixes):** clone
+  pinned `--branch v1.1.1` wireguard-windows; cache `wg-win/.deps` with
+  actions/cache@v4 (kills the run-6 transient 502 class); upgrade to
+  actions/checkout@v7 + setup-dotnet@v6 (kills Node 20 deprecation);
+  ISCC Test-Path guard + LASTEXITCODE check. Optional Link-flattened
+  csproj (DLLs to publish root, setup.iss reverts) is an ALTERNATIVE
+  layout — do NOT mix with the current publish\Native\ layout; run 9
+  tests publish\Native\ with the deterministic Copy-Item.
   type=1, sender index LE, MAC1 at 116, MAC2 zeros at 132.
   Reference script: `~/workspace/tmp/ref_initiation.py`; C# dump: `/tmp/initiation.bin`.
 - **Live probe NOT verifiable from this VM:** outbound UDP is blocked by the
@@ -166,7 +180,11 @@ Phoenix Android hit two failure modes; PGuard handles both from v1.
 - Side chat Phoenix and P Tunnel, 2026-11-28 14:30–14:40 Yangon (user messages
   above; go-word "Single app build လုပ်" 14:40:41 Yangon).
 - Feed: https://raw.githubusercontent.com/tugyix05/Warp-IP-Scanner/main/endpoints.json
-  (live-checked 2026-11-28, HTTP 200, 20 endpoints, all :500).
+  (live-checked 2026-11-28, HTTP 200, 20 endpoints, all :500). Relay-first
+  (Phoenix-like, user go-word 2026-11-28 "Phoenix လို လုပ်မယ်"): try Lovable
+  relay `https://ipmh.lovable.app/api/test-relay` FIRST, then GitHub raw,
+  then bundled trio. Relay re-verified live 2026-11-28: HTTP 200, 2254 B,
+  byte-identical to raw.
 - Probe: https://raw.githubusercontent.com/tugyix05/Phoenix-VPN/main/app/src/main/java/com/phoenix/phoenixvpn/vpn/WgProber.kt
   (GitHub main, read 2026-11-28).
 - Engine: WireGuard/wireguard-windows `embeddable-dll-service`
@@ -174,3 +192,15 @@ Phoenix Android hit two failure modes; PGuard handles both from v1.
   and amneziawg-windows build docs (Go 1.24.4 / Wintun 0.14.1).
 - CI precedent: ~/workspace/phoenix-leecher/.github/workflows/build.yml
   (windows-latest, dotnet 8.0.x).
+
+## v1.0.1 (2026-11-29, user go-word 09:49 — field-test fixes from v1.0.0)
+Field test 2026-11-29 found: (1) "Access is denied" on Connect (app ran unelevated); (2) fresh-install .conf fetch only works with a VPN on (pguard.val.run unreachable without VPN on MPT); (3) EP walk missing — probe winner's handshake failure ended at "No endpoint connected" with no next-responder try; (4) no EP cache. Plus user UI requests: Transfer, hide "Disconnected", tray icon, × hides.
+1. **requireAdministrator manifest** — `app.manifest` (`level="requireAdministrator"`); Windows prompts for elevation at launch (like the official WireGuard app). Fixes the Access-denied field failure.
+2. **Transfer received/sent** — `VpnController.GetTransferBytes()` (peer RxBytes/TxBytes via `WireGuardGetConfiguration`); `TransferText` under Endpoint, 1s `DispatcherTimer`, human-readable B/KB/MB/GB; per-session (resets on each Connect); blank when disconnected.
+3. **Hide 'Disconnected' text** — `UpdateUi()` shows blank when status is Disconnected; other messages unchanged.
+4. **Tray icon + right-click Exit** — `System.Windows.Forms.NotifyIcon` (pguard.ico) + `ContextMenuStrip` with "Exit" (disconnects if connected, then closes). WPF has no built-in NotifyIcon; csproj gains `<UseWindowsForms>true</UseWindowsForms>`. (Side effect: CS0104 ambiguities — `Application`, `Timer`, `OpenFileDialog`, `MessageBox` fully qualified.)
+5. **× hides window only** — `Closing` handler: unless `_allowClose` (set only by tray Exit), cancels close, `Hide()` + `ShowInTaskbar=false`; app + VPN keep running. Tray icon Click/DoubleClick restores.
+6. **Phoenix-like EP walk** — `Prober.ProbeRespondersAsync` collects ALL type-2 responders in response order; `ProbeRespondersWithRetryAsync` (up to 3 rounds); `ConnectAsync` loops responders (tunnel + 10s handshake each); only after ALL fail → "No endpoint connected". `TeardownTunnelAsync()` cancels the shared token, so the loop recreates the CTS after each teardown and checks `DesiredOn`.
+7. **EP cache (Phoenix-style)** — `Feed.FetchEndpointsAsync(cachePath)`; successful relay/raw fetches best-effort write raw JSON to `%APPDATA%\PGuard\endpoints.json`; fallback order relay → raw → cache file → BundledTrio.
+8. **Relay-first .conf fetch** — `VpnConfig.ConfRelayUrl = https://pguard-conf-proxy.lovable.app/api/pguard-conf` (Lovable project `pguard-conf-proxy`, tugyi9776 account; proxies `https://pguard.val.run/` server-side, public, no auth; verified HTTP 200, valid .conf). `FetchFreshConfAsync` tries relay first, then direct `pguard.val.run`. Fixes the fresh-install chicken-and-egg (first run needs .conf, .conf needs VPN).
+- Version bumped to 1.0.1 (csproj `<Version>`, manifest `assemblyIdentity`).
