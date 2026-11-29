@@ -44,7 +44,7 @@ public sealed class VpnController
     // ---- resilience state ----
     /// <summary>True when the user wants the VPN on (tapped Connect, not Disconnect).</summary>
     public bool DesiredOn { get; private set; }
-    private Timer? _healthTimer;
+    private System.Threading.Timer? _healthTimer;
     private int _consecutiveHealthFailures;
     private readonly List<DateTime> _failoverTimes = new();
     private int _resilienceBusy; // 0 = free, 1 = an auto failover/reconnect is running
@@ -103,6 +103,32 @@ public sealed class VpnController
 
     public bool HasIdentity => Identity is not null;
 
+    /// <summary>
+    /// Current tunnel transfer counters (per session; reset to 0 on each
+    /// Connect — the ephemeral tunnel service recreates the driver counters).
+    /// Sums all peers' RxBytes/TxBytes from the WireGuard driver.
+    /// Null when no tunnel/adapter is available. Never throws.
+    /// </summary>
+    public (ulong RxBytes, ulong TxBytes)? GetTransferBytes()
+    {
+        try
+        {
+            var adapter = Service.GetAdapter(_confPath);
+            var cfg = adapter.GetConfiguration();
+            ulong rx = 0, tx = 0;
+            foreach (var peer in cfg.Peers)
+            {
+                rx += peer.RxBytes;
+                tx += peer.TxBytes;
+            }
+            return (rx, tx);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     // ---- connect / disconnect ----
 
     public async Task ConnectAsync()
@@ -140,40 +166,59 @@ public sealed class VpnController
         try
         {
             SetStatus(VpnStatus.Probing, "Probing endpoints…");
-            var endpoints = await Feed.FetchEndpointsAsync(ct: ct).ConfigureAwait(false);
-            var winner = await WgProber.ProbeWithRetryAsync(
+            var endpoints = await Feed.FetchEndpointsAsync(
+                cachePath: Path.Combine(_appDir, "endpoints.json"), ct: ct).ConfigureAwait(false);
+            var responders = await WgProber.ProbeRespondersWithRetryAsync(
                 endpoints, maxRounds: 3, flowsPerEndpoint: 2, ct).ConfigureAwait(false);
 
-            if (winner is null)
+            if (responders.Count == 0)
             {
                 SetStatus(VpnStatus.NoEndpoint, "No endpoint connected");
                 return;
             }
 
-            SetStatus(VpnStatus.Connecting, $"Connecting to {winner.Value.Endpoint}…");
-            CurrentEndpoint = winner.Value.Endpoint;
-
-            var conf = VpnConfig.GenerateTunnelConf(
-                Identity, winner.Value.Endpoint, winner.Value.LocalPort);
-            await File.WriteAllTextAsync(_confPath, conf, ct).ConfigureAwait(false);
-
-            // Start the tunnel service (ephemeral: removed when the UI exits).
-            await Task.Run(() => Service.Add(_confPath, ephemeral: true), ct).ConfigureAwait(false);
-
-            // Confirm the handshake landed (up to ~10s).
-            var connected = await WaitForHandshakeAsync(ct).ConfigureAwait(false);
-            if (connected)
+            // Phoenix-like walk: try each responder in response order. A probe
+            // answer only proves the endpoint responds to a dummy initiation;
+            // the real tunnel handshake can still fail (stuck route, loaded
+            // endpoint). Only after EVERY responder fails do we give up.
+            foreach (var responder in responders)
             {
-                SetStatus(VpnStatus.Connected, $"Connected — {winner.Value.Endpoint}");
-                StartHealthMonitor();
-            }
-            else
-            {
-                // Handshake never landed: tear the tunnel down but keep
-                // DesiredOn true (the user still wants the VPN on).
+                // Stop walking if the user disconnected meanwhile.
+                if (!DesiredOn || ct.IsCancellationRequested)
+                    return;
+
+                SetStatus(VpnStatus.Connecting, $"Connecting to {responder.Endpoint}…");
+                CurrentEndpoint = responder.Endpoint;
+
+                var conf = VpnConfig.GenerateTunnelConf(
+                    Identity, responder.Endpoint, responder.LocalPort);
+                await File.WriteAllTextAsync(_confPath, conf, ct).ConfigureAwait(false);
+
+                // Start the tunnel service (ephemeral: removed when the UI exits).
+                await Task.Run(() => Service.Add(_confPath, ephemeral: true), ct).ConfigureAwait(false);
+
+                // Confirm the handshake landed (up to ~10s).
+                var connected = await WaitForHandshakeAsync(ct).ConfigureAwait(false);
+                if (connected)
+                {
+                    SetStatus(VpnStatus.Connected, $"Connected — {responder.Endpoint}");
+                    StartHealthMonitor();
+                    return;
+                }
+
+                // Handshake never landed on this responder: tear the tunnel
+                // down and try the next responder. DesiredOn stays true
+                // (the user still wants the VPN on).
                 await TeardownTunnelAsync().ConfigureAwait(false);
-                SetStatus(VpnStatus.NoEndpoint, "No endpoint connected");
+                if (!DesiredOn)
+                    return;
+                // Teardown cancels the shared token; start a fresh one for
+                // the next responder attempt.
+                _cts = new CancellationTokenSource();
+                ct = _cts.Token;
             }
+
+            SetStatus(VpnStatus.NoEndpoint, "No endpoint connected");
         }
         catch (OperationCanceledException)
         {
@@ -234,7 +279,7 @@ public sealed class VpnController
     {
         StopHealthMonitor();
         _consecutiveHealthFailures = 0;
-        _healthTimer = new Timer(
+        _healthTimer = new System.Threading.Timer(
             _ => _ = HealthCheckTickAsync(),
             null,
             TimeSpan.FromSeconds(HealthIntervalSeconds),
