@@ -294,4 +294,125 @@ public static class WgProber
         }
         return null;
     }
+
+    /// <summary>
+    /// Probe all endpoints in parallel, collecting ALL endpoints that answer
+    /// with a 92-byte type-2 handshake response within the round timeout,
+    /// in response order (first responder first). Unlike ProbeFirstAsync,
+    /// this keeps every responder — the caller can walk the list
+    /// (Phoenix-style) when the first winner's tunnel fails to handshake.
+    /// A probe answer only proves the endpoint responds to a dummy
+    /// initiation; the real tunnel handshake can still fail (stuck route,
+    /// loaded endpoint). Type-3 cookie = alive but loaded, noted not counted.
+    /// </summary>
+    public static async Task<IReadOnlyList<(Endpoint Endpoint, int LocalPort)>> ProbeRespondersAsync(
+        IReadOnlyList<Endpoint> endpoints,
+        int flowsPerEndpoint = 2,
+        TimeSpan? roundTimeout = null,
+        CancellationToken ct = default)
+    {
+        var timeout = roundTimeout ?? TimeSpan.FromSeconds(2) + TimeSpan.FromMilliseconds(300);
+        var responders = new List<(Endpoint, int)>();
+        var gate = new object();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout);
+
+        var tasks = new List<Task>();
+        foreach (var ep in endpoints)
+        {
+            for (var f = 0; f < flowsPerEndpoint; f++)
+            {
+                tasks.Add(ProbeOneCollectAsync(ep, responders, gate, cts.Token));
+            }
+        }
+
+        try
+        {
+            // Wait for every probe to finish (each ends on a response or
+            // on the round timeout cancelling it), bounded by the timeout.
+            await Task.WhenAll(tasks).WaitAsync(timeout, ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // Round over: collect whatever responded so far.
+        }
+        catch (OperationCanceledException)
+        {
+            // Outer cancellation.
+        }
+        finally
+        {
+            await cts.CancelAsync().ConfigureAwait(false);
+            try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch { /* ignore */ }
+        }
+
+        // Deduplicate by endpoint (2 flows per endpoint can both answer);
+        // keep first-response order.
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new List<(Endpoint, int)>();
+        lock (gate)
+        {
+            foreach (var r in responders)
+            {
+                if (seen.Add(r.Item1.ToString()))
+                    result.Add(r);
+            }
+        }
+        return result;
+    }
+
+    private static async Task ProbeOneCollectAsync(
+        Endpoint ep, List<(Endpoint, int)> responders, object gate, CancellationToken ct)
+    {
+        try
+        {
+            using var udp = new UdpClient();
+            udp.Connect(ep.Ip, ep.Port);
+            var (packet, _) = BuildInitiation();
+            await udp.SendAsync(packet, packet.Length).ConfigureAwait(false);
+            var localPort = ((IPEndPoint)udp.Client.LocalEndPoint!).Port;
+            while (!ct.IsCancellationRequested)
+            {
+                var result = await udp.ReceiveAsync(ct).ConfigureAwait(false);
+                var buf = result.Buffer;
+                if (buf.Length == ResponseSize &&
+                    BitConverter.ToUInt32(buf, 0) == MessageResponseType)
+                {
+                    lock (gate)
+                    {
+                        responders.Add((ep, localPort));
+                    }
+                    return;
+                }
+                // Type-3 cookie (64 bytes) = alive but loaded: noted, not counted.
+            }
+        }
+        catch (OperationCanceledException) { /* round over */ }
+        catch (SocketException) { /* dead flow / unreachable */ }
+        catch (ObjectDisposedException) { /* socket closed */ }
+    }
+
+    /// <summary>
+    /// Probe with re-roll: up to maxRounds rounds, returning the first
+    /// non-empty responder list (all endpoints that answered in that round,
+    /// in response order). Returns an empty list when no endpoint answers
+    /// in any round (exhausted).
+    /// </summary>
+    public static async Task<IReadOnlyList<(Endpoint Endpoint, int LocalPort)>> ProbeRespondersWithRetryAsync(
+        IReadOnlyList<Endpoint> endpoints,
+        int maxRounds = 3,
+        int flowsPerEndpoint = 2,
+        CancellationToken ct = default)
+    {
+        for (var round = 0; round < maxRounds; round++)
+        {
+            var responders = await ProbeRespondersAsync(endpoints, flowsPerEndpoint, null, ct)
+                .ConfigureAwait(false);
+            if (responders.Count > 0)
+                return responders;
+            if (ct.IsCancellationRequested)
+                return Array.Empty<(Endpoint, int)>();
+        }
+        return Array.Empty<(Endpoint, int)>();
+    }
 }
