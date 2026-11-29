@@ -90,9 +90,6 @@ public partial class MainWindow : Window
         Dispatcher.Invoke(() =>
         {
             StatusText.Text = _vpn.Status == VpnStatus.Disconnected ? "" : _vpn.StatusMessage;
-            EndpointText.Text = _vpn.CurrentEndpoint is null
-                ? ""
-                : $"Endpoint: {_vpn.CurrentEndpoint}";
             ConnectButton.Content = _vpn.Status switch
             {
                 VpnStatus.Connected => "Disconnect",
