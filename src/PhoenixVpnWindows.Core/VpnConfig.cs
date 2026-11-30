@@ -3,6 +3,8 @@
 // PrivateKey, Address, DNS stay on the PC only — never sent anywhere.
 // The tunnel .conf is regenerated per connect with the probe winner as Endpoint.
 
+using System.Text.Json;
+
 namespace PhoenixVpnWindows.Core;
 
 /// <summary>WireGuard identity imported from the user's .conf.</summary>
@@ -20,22 +22,78 @@ public sealed record WgIdentity(
 
 public static class VpnConfig
 {
-    /// <summary>Config generator: GET returns a fresh WireGuard .conf (new private key each request).</summary>
-    public const string GeneratorUrl = "https://pguard.val.run/";
+    /// <summary>Config generator (ptugyi999 account, Lovable project Pguard Fresh Config Bridge): GET returns a fresh WireGuard .conf (new private key each request). Tried second.</summary>
+    public const string GeneratorUrl = "https://pguard-fresh-config-bridge.lovable.app/api/pguard-conf";
 
-    /// <summary>Lovable .conf relay (tugyi9776 account, project pguard-conf-proxy): proxies pguard.val.run server-side; reachable without VPN where pguard.val.run is not. Tried first.</summary>
+    /// <summary>Lovable .conf generator (tugyi9776 account, project pguard-conf-proxy): generates a fresh WireGuard .conf itself server-side; reachable without VPN. Tried first.</summary>
     public const string ConfRelayUrl = "https://pguard-conf-proxy.lovable.app/api/pguard-conf";
+
+    /// <summary>Remote .conf link list (conf-links.json in this repo): edit the file to change links — no app build needed. Fetched first when reachable; the hardcoded pair below is the fallback when it is not.</summary>
+    public const string ConfLinksUrl = "https://raw.githubusercontent.com/tugyix05/Phoenix-VPN-Windows/main/conf-links.json";
 
     private static readonly HttpClient Http = new()
     {
         Timeout = TimeSpan.FromSeconds(15),
     };
 
-    /// <summary>Fetch a fresh .conf: Lovable relay first, then the generator directly. Returns null on failure.</summary>
+    /// <summary>Fetch a fresh .conf: remote-config URLs first (when conf-links.json loads), then the hardcoded Lovable pair. Returns null on failure.</summary>
     public static async Task<string?> FetchFreshConfAsync(CancellationToken ct = default)
     {
-        return await TryFetchConfAsync(ConfRelayUrl, ct).ConfigureAwait(false)
-            ?? await TryFetchConfAsync(GeneratorUrl, ct).ConfigureAwait(false);
+        var urls = new List<string>();
+        var configured = await FetchConfLinksAsync(ct).ConfigureAwait(false);
+        if (configured is not null)
+            urls.AddRange(configured);
+        foreach (var fallback in new[] { ConfRelayUrl, GeneratorUrl })
+        {
+            if (!urls.Contains(fallback, StringComparer.OrdinalIgnoreCase))
+                urls.Add(fallback);
+        }
+
+        foreach (var url in urls)
+        {
+            var conf = await TryFetchConfAsync(url, ct).ConfigureAwait(false);
+            if (conf is not null)
+                return conf;
+        }
+        return null;
+    }
+
+    /// <summary>One conf-links.json fetch: the "conf_urls" array (http/https strings, in try order), or null on any failure. Never throws.</summary>
+    private static async Task<IReadOnlyList<string>?> FetchConfLinksAsync(CancellationToken ct)
+    {
+        try
+        {
+            var json = await Http.GetStringAsync(ConfLinksUrl, ct).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("conf_urls", out var arr) ||
+                arr.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            var list = new List<string>();
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String)
+                    continue;
+                var url = item.GetString();
+                if (string.IsNullOrWhiteSpace(url))
+                    continue;
+                url = url.Trim();
+                if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+                    !url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (!list.Contains(url, StringComparer.OrdinalIgnoreCase))
+                    list.Add(url);
+            }
+            return list.Count > 0 ? list : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static async Task<string?> TryFetchConfAsync(string url, CancellationToken ct)
