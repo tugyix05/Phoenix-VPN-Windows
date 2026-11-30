@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "conf_urls": [
+    "https://pguard-conf-proxy.lovable.app/api/pguard-conf",
+    "https://pguard-fresh-config-bridge.lovable.app/api/pguard-conf"
+  ]
+}
