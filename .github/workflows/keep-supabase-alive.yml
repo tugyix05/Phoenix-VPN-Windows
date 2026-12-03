@@ -1,0 +1,20 @@
+name: Keep Supabase alive
+on:
+  schedule:
+    # Every 4 days at 08:00 UTC — max gap always 4 days, well under the 7-day pause limit.
+    # DO NOT use */5 — February breaks it (Feb 25 -> Mar 5 = 8 days, exceeds 7 days).
+    - cron: '0 8 */4 * *'
+  workflow_dispatch: # Manual trigger from the Actions tab
+permissions:
+  contents: read
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase database (read one row)
+        run: |
+          curl -fsS --retry 3 --retry-delay 10 \
+            "${{ secrets.SUPABASE_URL }}/rest/v1/keepalive?select=*&limit=1" \
+            -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
+            -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}"
+          echo "Supabase keep-alive ping done."
