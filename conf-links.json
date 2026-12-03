@@ -1,6 +1,7 @@
 {
   "version": 1,
   "conf_urls": [
+    "https://ipmh.lovable.app/api/pguard-conf",
     "https://lzlyrnxuuwfvjljlkdig.supabase.co/functions/v1/pguard-conf",
     "https://pguard-conf-proxy.lovable.app/api/pguard-conf",
     "https://pguard-fresh-config-bridge.lovable.app/api/pguard-conf"
